@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/models/*
+test-results*/
+playwright-report/
+.tools/
+.venv/
+.model-source/
+tests/astronaut.png
