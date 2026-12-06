@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useCamera } from './camera';
 import { useAnalysis } from './useAnalysis';
 import type { Result } from './result';
+import { skinFilterGuidance } from './skin';
 import './style.css';
 
 function Icon({ kind }: { kind: 'camera' | 'shape' | 'skin' | 'age' | 'lock' }) {
@@ -17,17 +18,22 @@ function Icon({ kind }: { kind: 'camera' | 'shape' | 'skin' | 'age' | 'lock' }) 
     strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={paths[kind]} /></svg>;
 }
 
-function Card({ kind, label, result }: { kind: 'shape' | 'skin' | 'age'; label: string; result?: Result }) {
-  const status = result?.status ?? 'empty';
-  const statuses = { empty: '待拍摄', pending: '分析中', success: '已完成', error: '不可用', uncertain: '无法判断' };
-  return <article className="card" data-status={status} aria-label={label} aria-live="polite">
-    <header><span className="card-icon"><Icon kind={kind} /></span><span className="tag">{statuses[status]}</span></header>
+function Card({ kind, label, result, enabled = true, children }: {
+  kind: 'shape' | 'skin' | 'age'; label: string; result?: Result; enabled?: boolean; children?: ReactNode;
+}) {
+  const status = enabled ? result?.status ?? 'empty' : 'disabled';
+  const statuses = { disabled: '未启用', empty: '待拍摄', pending: '分析中', success: '已完成', error: '不可用', uncertain: '无法判断' };
+  return <article className="card" data-status={status} aria-label={label}>
+    <header><span className="card-icon"><Icon kind={kind} /></span><span className="tag" aria-live="polite">{statuses[status]}</span></header>
     <h3>{label}</h3>
-    {result && result.status !== 'pending' && <>
-      <p className="finding">{result.title}</p>
-      {result.details.map(detail => <p key={detail}>{detail}</p>)}
-    </>}
-    {result?.status === 'pending' && <p>正在浏览器里运行年龄模型…</p>}
+    <div aria-live="polite">
+      {enabled && result && result.status !== 'pending' && <>
+        <p className="finding">{result.title}</p>
+        {result.details.map(detail => <p key={detail}>{detail}</p>)}
+      </>}
+      {enabled && result?.status === 'pending' && <p>正在浏览器里运行年龄模型…</p>}
+    </div>
+    {children}
   </article>;
 }
 
@@ -44,9 +50,9 @@ function App() {
   const { results, quality } = analysis;
   const virtual = live && camera.video.current?.srcObject instanceof MediaStream &&
     camera.video.current.srcObject.getVideoTracks().some(track => /virtual camera|obs virtual|snap camera|manycam|虚拟摄像头/i.test(track.label));
-  const message = camera.state.message ?? (opening ? '请在浏览器提示中允许使用摄像头。'
-    : results ? '已拍摄。重拍前可调整光线、角度或年龄选项。'
-    : quality.ready ? '取景合适，可以拍照。' : quality.message);
+  const filtered = filter || virtual;
+  const message = results ? '已拍摄。重拍后可调整取景和拍摄选项。'
+    : quality.ready ? '可以拍照' : quality.message;
 
   return <main className="shell">
     <header className="hero">
@@ -62,29 +68,41 @@ function App() {
         <div className="viewfinder">
           <video ref={camera.video} muted playsInline hidden={!live || !!results} />
           <canvas ref={photo} aria-label="刚拍摄的照片" hidden={!results} width="0" height="0" />
-          {!live && <div className="placeholder"><Icon kind="camera" /><p>{opening ? '等待摄像头授权' : '摄像头预览区'}</p></div>}
+          {!live && <div className="placeholder">
+            <Icon kind="camera" />
+            {!opening && <button className="primary" aria-describedby="start-guide" onClick={() => void camera.start()}>开启摄像头</button>}
+            <p id="start-guide">{opening ? '请在浏览器提示中允许使用摄像头。' : '请正对镜头，让光从正前方照过来。'}</p>
+            {camera.state.message && <p className="camera-error" role="status">{camera.state.message}</p>}
+          </div>}
           {live && !results && <div className={`guide ${quality.ready ? 'ready' : ''}`} aria-hidden="true" />}
+          {live && <div className="viewfinder-status"><p id="capture-message" role="status">{message}</p></div>}
         </div>
-        <p className="message" role="status">{message}</p>
-        <div className="actions">
-          {!live && !opening && <button className="primary" onClick={() => void camera.start()}>开启摄像头</button>}
-          {live && !results && <button className="primary" disabled={!quality.ready} onClick={() => analysis.takePhoto(adult, filter || !!virtual)}>拍照分析</button>}
+        {(live || opening) && <div className="actions">
+          {live && !results && <button className="primary" aria-describedby="capture-message" disabled={!quality.ready} onClick={() => analysis.takePhoto(adult, filtered)}>拍照分析</button>}
           {live && results && <button className="primary" onClick={analysis.clear}>重拍</button>}
           {results && <button onClick={analysis.clear}>清除结果</button>}
           {live && !quality.ready && !results && /模型|检测失败/.test(message) && !message.includes('正在') &&
             <button onClick={analysis.reload}>重新加载检测</button>}
           {(live || opening) && <button onClick={camera.stop}>{opening ? '取消开启' : '关闭摄像头'}</button>}
-        </div>
-        <div className="options">
-          <label><input type="checkbox" checked={adult} onChange={event => setAdult(event.target.checked)} /> 照片中的人在 18–75 岁范围内，启用年龄估计</label>
-          <label><input type="checkbox" checked={filter} onChange={event => setFilter(event.target.checked)} /> 当前画面使用了美颜或滤镜</label>
-        </div>
+        </div>}
       </section>
       <section className="results" aria-labelledby="results-title">
         <h2 id="results-title">分析结果</h2>
         <Card kind="shape" label="脸型" result={results?.shape} />
-        <Card kind="skin" label="皮肤外观" result={results?.skin} />
-        <Card kind="age" label="外观年龄估计" result={results?.age} />
+        <Card kind="skin" label="皮肤外观" result={results?.skin}>
+          <div className="card-option">
+            <label><input type="checkbox" checked={filter} disabled={!!results} aria-describedby="filter-effect"
+              onChange={event => setFilter(event.target.checked)} /> 当前画面使用了美颜或滤镜</label>
+            <p id="filter-effect">勾选后将跳过皮肤外观和年龄估计。</p>
+            {filtered && !results && <p className="option-notice" aria-live="polite">检测条件受限。{skinFilterGuidance}</p>}
+          </div>
+        </Card>
+        <Card kind="age" label="外观年龄估计" result={results?.age} enabled={adult}>
+          <div className="card-option">
+            <label><input type="checkbox" checked={adult} disabled={!!results}
+              onChange={event => setAdult(event.target.checked)} /> 照片中的人在 18–75 岁范围内，启用年龄估计</label>
+          </div>
+        </Card>
       </section>
     </div>
     <footer><Icon kind="lock" /> 照片与结果仅留在当前页面，清除、关闭摄像头或离开页面后释放。</footer>

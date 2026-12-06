@@ -33,10 +33,11 @@ export function analyzeShape({ points }: Face, obstructed: boolean): Result {
   const close = second.score - first.score < .42;
   return {
     status: 'success',
-    title: close ? `${first.name} / ${second.name}` : first.name,
+    title: close ? `接近${first.name}，也可能是${second.name}` : first.name,
     details: [
-      close ? `接近分型边界。${first.name}候选依据是${first.reason}；${second.name}候选依据是${second.reason}。` : `${first.reason}。`,
-      `脸长 ÷ 颧宽 ${features[0].toFixed(2)}，颧宽 ÷ 下颌宽 ${(1 / features[1]).toFixed(2)}，下颌下段 ÷ 下颌宽 ${features[3].toFixed(2)}。`,
+      close ? `${first.name}的依据是${first.reason}。${second.name}的依据是${second.reason}。` : `${first.reason}。`,
+      `这张照片的脸长 ÷ 颧宽为 ${features[0].toFixed(2)}，颧宽 ÷ 下颌宽为 ${(1 / features[1]).toFixed(2)}。`,
+      `太阳穴宽 ÷ 颧宽为 ${features[2].toFixed(2)}，下颌下段宽 ÷ 下颌宽为 ${features[3].toFixed(2)}。`,
     ],
   };
 }

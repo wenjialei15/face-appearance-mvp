@@ -5,9 +5,8 @@ const size = 62;
 const bands = [[18, 29], [30, 44], [45, 59], [60, 75]];
 
 export async function analyzeAge(
-  canvas: HTMLCanvasElement, { points }: Face, signal: AbortSignal, adult: boolean,
+  canvas: HTMLCanvasElement, { points }: Face, signal: AbortSignal,
 ): Promise<Result> {
-  if (!adult) return uncertain('年龄模型适用于 18–75 岁。符合此范围时，可勾选选项后重拍。');
   const box = bounds(oval.map(index => points[index]));
   if (box.width < 105 || box.height < 130) return uncertain('年龄模型需要较清晰的近景。请靠近镜头再拍。');
   let bytes: ArrayBuffer;

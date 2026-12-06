@@ -34,6 +34,10 @@ for (const [name, length, jaw, temple, lowerJaw] of [
 
 test('boundary and forehead obstruction', () => {
   const landmarks = face(1.29, .805, .885, .62);
-  expect(analyzeShape(landmarks, false)).toMatchObject({ status: 'success', title: /椭圆脸.*圆脸|圆脸.*椭圆脸/ });
+  expect(analyzeShape(landmarks, false)).toMatchObject({
+    status: 'success',
+    title: /接近(椭圆脸|圆脸)，也可能是(椭圆脸|圆脸)/,
+    details: expect.arrayContaining([expect.stringContaining('脸长 ÷ 颧宽为 1.29')]),
+  });
   expect(analyzeShape(landmarks, true)).toMatchObject({ status: 'uncertain', title: '无法判断' });
 });

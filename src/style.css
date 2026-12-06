@@ -25,24 +25,29 @@ h2 { font-size: 19px; margin: 0; }
 .live, .offline { display: flex; align-items: center; gap: 7px; color: var(--ink-soft); font-size: 12px; }
 .live::before, .offline::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #788b81; }
 .live::before { background: #287e56; }
-.viewfinder { aspect-ratio: 4 / 3; background: radial-gradient(ellipse at 50% 40%, #30443b, #1b2c26 75%); position: relative; overflow: hidden; border-radius: 12px; }
-.viewfinder video, .viewfinder canvas { width: 100%; height: 100%; object-fit: contain; transform: scaleX(-1); }
-.placeholder { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; color: #d3e2d9; }
+.viewfinder { aspect-ratio: 4 / 3; min-height: 225px; max-height: min(55svh, 440px); background: radial-gradient(ellipse at 50% 40%, #30443b, #1b2c26 75%); position: relative; overflow: hidden; border-radius: 12px; }
+.viewfinder video, .viewfinder canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform: scaleX(-1); }
+.placeholder { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 16px; text-align: center; color: #edf6f0; }
 .placeholder svg { width: 42px; height: 42px; stroke-width: 1; }
-.placeholder p { margin: 12px 0 0; font-size: 14px; }
-.guide { position: absolute; left: 50%; top: 50%; height: 75%; aspect-ratio: .74; max-width: 72%; transform: translate(-50%, -50%); border: 2px dashed #fff9; border-radius: 48% 48% 49% 49%; pointer-events: none; }
+.placeholder .primary { background: #ecf6ef; border-color: #ecf6ef; color: #174e3e; padding-inline: 20px; }
+.placeholder .primary:hover { background: #cfebd9; }
+.placeholder p { margin: 0; font-size: 14px; line-height: 1.45; }
+.placeholder .camera-error { max-width: 36ch; color: #ffe5b2; }
+.guide { position: absolute; left: 50%; top: 46%; height: 69%; aspect-ratio: .74; max-width: 72%; transform: translate(-50%, -50%); border: 2px dashed #fff9; border-radius: 48% 48% 49% 49%; pointer-events: none; }
 .guide.ready { border: 2px solid #a6f2bb; }
-.message { min-height: 2.8em; margin: 12px 0; color: var(--ink-soft); line-height: 1.5; font-size: 14px; }
-.actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.viewfinder-status { position: absolute; inset: auto 10px 10px; display: flex; justify-content: center; pointer-events: none; }
+.viewfinder-status p { margin: 0; padding: 7px 12px; border-radius: 8px; background: #12271fee; color: #fff; text-align: center; line-height: 1.45; font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
 button { font: inherit; font-size: 14px; font-weight: 650; color: var(--accent); border: 1px solid #baccbf; background: white; border-radius: 9px; padding: 10px 14px; min-height: 42px; cursor: pointer; }
 button:hover { background: #edf5ef; }
 button.primary { background: var(--accent); border-color: var(--accent); color: white; }
 button.primary:hover { background: #104737; }
 button:disabled, button.primary:disabled { background: #e8ede8; color: #506357; border-color: #dce5dc; cursor: default; }
 :focus-visible { outline: 3px solid #26846c; outline-offset: 3px; }
-.options { display: grid; gap: 9px; margin-top: 20px; color: var(--ink-soft); font-size: 13px; }
-.options label { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
-.options input { accent-color: var(--accent); margin: 3px 0 0; }
+.card-option { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 13px; }
+.card-option label { display: flex; align-items: flex-start; gap: 7px; line-height: 1.5; cursor: pointer; }
+.card-option input { accent-color: var(--accent); margin: 3px 0 0; }
+.card-option .option-notice { color: #75521e; }
 .results { display: grid; gap: 13px; }
 .results > h2 { margin: 1px 0; }
 .card { padding: 16px 18px; min-height: 111px; }

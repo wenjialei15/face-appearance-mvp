@@ -61,12 +61,55 @@ async function open(page: Page, initial = 'normal') {
   await page.getByRole('button', { name: '开启摄像头' }).click();
 }
 
-async function shoot(page: Page) {
-  await page.getByRole('checkbox', { name: /18–75/ }).check();
+async function shoot(page: Page, age = true) {
+  if (age) await page.getByRole('checkbox', { name: /18–75/ }).check();
   const shutter = page.getByRole('button', { name: '拍照分析' });
   await expect(shutter).toBeEnabled();
   await shutter.click();
 }
+
+test('start button is inside the viewfinder and visible on the first screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 600 });
+  await page.goto('/');
+  const start = page.locator('.viewfinder').getByRole('button', { name: '开启摄像头' });
+  await expect(start).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 640 });
+  await expect(start).toBeInViewport({ ratio: 1 });
+});
+
+test('age is opt-in and remains disabled when a photo is taken without it', async ({ page }) => {
+  const age = card(page, '外观年龄估计');
+  const option = age.getByRole('checkbox', { name: /18–75/ });
+  const ageRequests: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('.onnx')) ageRequests.push(request.url());
+  });
+  await open(page);
+  await expect(age).toContainText('未启用');
+  await option.check();
+  await expect(age).toContainText('待拍摄');
+  await option.uncheck();
+  await shoot(page, false);
+  await expect(card(page, '脸型')).toHaveAttribute('data-status', 'success');
+  await expect(age).toContainText('未启用');
+  await expect(option).toBeDisabled();
+  expect(ageRequests).toEqual([]);
+  await page.getByRole('button', { name: '重拍' }).click();
+  await expect(option).toBeEnabled();
+});
+
+test('filter limits the skin and age cards while face shape remains available', async ({ page }) => {
+  await open(page);
+  const skin = card(page, '皮肤外观');
+  await skin.getByRole('checkbox', { name: /美颜或滤镜/ }).check();
+  await expect(skin).toContainText('勾选后将跳过皮肤外观和年龄估计');
+  await expect(skin).toContainText('检测条件受限');
+  await shoot(page);
+  await expect(skin).toHaveAttribute('data-status', 'uncertain');
+  await expect(skin).toContainText('请关闭美颜或滤镜，使用原始画面重拍');
+  await expect(card(page, '外观年龄估计')).toHaveAttribute('data-status', 'uncertain');
+  await expect(card(page, '脸型')).toHaveAttribute('data-status', 'success');
+});
 
 test('real model results, retake, clear and camera resource release', async ({ page, baseURL }) => {
   const remote: string[] = [];
@@ -153,7 +196,7 @@ test('landmark load failure and retry', async ({ page }) => {
 
 test('pagehide stops tracks and resets preview', async ({ page }) => {
   await open(page);
-  await expect(page.getByRole('status')).toContainText('取景合适');
+  await expect(page.locator('.viewfinder').getByRole('status')).toHaveText('可以拍照');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await expect(page.locator('video')).toHaveJSProperty('srcObject', null);
   expect(await page.evaluate(() => (window as unknown as { simulatedTrack: MediaStreamTrack }).simulatedTrack.readyState)).toBe('ended');

@@ -8,7 +8,7 @@ import { failed, uncertain, type Result } from './result';
 import { analyzeShape } from './shape';
 import { analyzeSkin, foreheadObstructed, skinRegions } from './skin';
 
-type Results = { shape: Result; skin: Result; age: Result };
+type Results = { shape: Result; skin: Result; age?: Result };
 const idle = { ready: false, message: '开启摄像头后，检查取景与光线。' } as const;
 const safe = (name: string, run: () => Result) => {
   try { return run(); }
@@ -103,10 +103,14 @@ export function useAnalysis(
       analysis.current = controller;
       const shape = safe('脸型', () => analyzeShape(face, foreheadObstructed(skinRegions(image, face))));
       const skin = safe('皮肤外观', () => analyzeSkin(skinRegions(image, face), filtered));
+      if (!adult) {
+        setResults({ shape, skin });
+        return;
+      }
       setResults({ shape, skin, age: { status: 'pending' } });
-      void (filtered && adult
+      void (filtered
         ? Promise.resolve(uncertain('请关闭虚拟摄像头或美颜滤镜，使用原始画面重拍。'))
-        : analyzeAge(canvas, face, controller.signal, adult))
+        : analyzeAge(canvas, face, controller.signal))
         .catch(() => failed('年龄分析失败', '请重拍并检查模型文件。'))
         .then(age => {
           if (!controller.signal.aborted) setResults(current => current && { ...current, age });

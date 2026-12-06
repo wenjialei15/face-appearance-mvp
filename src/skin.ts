@@ -37,8 +37,13 @@ export function foreheadObstructed(regions: ReturnType<typeof skinRegions>) {
   );
 }
 
+export const skinFilterGuidance = '请关闭美颜或滤镜，使用原始画面重拍。';
+
 export function analyzeSkin(regions: ReturnType<typeof skinRegions>, filtered: boolean): Result {
-  if (filtered) return uncertain('请关闭虚拟摄像头或美颜滤镜，再用原始画面重拍。');
+  if (filtered) return {
+    status: 'uncertain', title: '检测条件受限',
+    details: [skinFilterGuidance, '如果正在使用虚拟摄像头，请切换到实体摄像头。'],
+  };
   if (regions.some(region => region.pixels.length < 45)) return uncertain('可用皮肤区域太小，请靠近一点再拍。');
   if (foreheadObstructed(regions)) return uncertain('额头可能被刘海或阴影遮挡。请露出额头，用正面柔光重拍。');
   const [, left, right] = regions;
