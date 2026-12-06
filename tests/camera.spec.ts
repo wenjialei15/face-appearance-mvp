@@ -8,10 +8,17 @@ async function simulatedCamera(page: Page, initial: string) {
     const testWindow = window as Window & {
       simulatedFrame: string;
       simulatedTrack?: MediaStreamTrack;
+      simulatedDevice?: string;
     };
     testWindow.simulatedFrame = initial;
     const media = navigator.mediaDevices;
-    media.getUserMedia = async () => {
+    if (initial === 'devices') {
+      media.enumerateDevices = async () => ['front', 'back'].map((deviceId, index) => ({
+        kind: 'videoinput', deviceId, groupId: 'test', label: index ? '后置测试镜头' : '前置测试镜头',
+        toJSON() { return { deviceId, kind: 'videoinput' }; },
+      }));
+    }
+    media.getUserMedia = async constraints => {
       if (['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(initial)) {
         throw new DOMException('Simulated browser error', initial);
       }
@@ -45,6 +52,10 @@ async function simulatedCamera(page: Page, initial: string) {
       const stream = canvas.captureStream(12);
       const track = stream.getVideoTracks()[0];
       testWindow.simulatedTrack = track;
+      const device = constraints?.video && typeof constraints.video === 'object' ? constraints.video.deviceId : undefined;
+      const selected = device && typeof device === 'object' && 'exact' in device ? device.exact : undefined;
+      testWindow.simulatedDevice = typeof selected === 'string' ? selected : 'front';
+      if (initial === 'devices') track.getSettings = () => ({ deviceId: testWindow.simulatedDevice });
       const timer = window.setInterval(render, 75);
       const stop = track.stop.bind(track);
       track.stop = () => { window.clearInterval(timer); stop(); };
@@ -77,7 +88,7 @@ test('start button is inside the viewfinder and visible on the first screen', as
   await expect(start).toBeInViewport({ ratio: 1 });
 });
 
-test('age is opt-in and remains disabled when a photo is taken without it', async ({ page }) => {
+test('age is enabled by default and stays disabled for a capture after switching it off', async ({ page }) => {
   const age = card(page, '外观年龄估计');
   const option = age.getByRole('checkbox', { name: /18–75/ });
   const ageRequests: string[] = [];
@@ -85,9 +96,7 @@ test('age is opt-in and remains disabled when a photo is taken without it', asyn
     if (request.url().endsWith('.onnx')) ageRequests.push(request.url());
   });
   await open(page);
-  await expect(age).toContainText('未启用');
-  await option.check();
-  await expect(age).toContainText('待拍摄');
+  await expect(option).toBeChecked();
   await option.uncheck();
   await shoot(page, false);
   await expect(card(page, '脸型')).toHaveAttribute('data-status', 'success');
@@ -114,9 +123,11 @@ test('filter limits the skin and age cards while face shape remains available', 
 test('real model results, retake, clear and camera resource release', async ({ page, baseURL }) => {
   const remote: string[] = [];
   const uploads: string[] = [];
+  const ageRequests: string[] = [];
   page.on('request', request => {
     if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== baseURL) remote.push(request.url());
     if (request.method() !== 'GET' && request.method() !== 'HEAD') uploads.push(request.url());
+    if (request.url().endsWith('.onnx')) ageRequests.push(request.url());
   });
   await open(page);
   await shoot(page);
@@ -125,14 +136,13 @@ test('real model results, retake, clear and camera resource release', async ({ p
   await expect(card(page, '外观年龄估计')).toHaveAttribute('data-status', 'success');
   await expect(card(page, '外观年龄估计')).toContainText(/(18–29|30–44|45–59|60–75) 岁/);
   await page.getByRole('button', { name: '重拍' }).click();
-  await expect(page.locator('canvas')).toHaveJSProperty('width', 0);
+  await expect(page.locator('.viewfinder canvas')).toHaveCount(0);
   await shoot(page);
-  await page.getByRole('button', { name: '清除结果' }).click();
-  await expect(card(page, '脸型')).toHaveAttribute('data-status', 'empty');
-  await shoot(page);
+  await expect(card(page, '外观年龄估计')).toHaveAttribute('data-status', 'success');
+  expect(ageRequests).toHaveLength(1);
   await page.getByRole('button', { name: '关闭摄像头' }).click();
   await expect(page.locator('video')).toHaveJSProperty('srcObject', null);
-  await expect(page.locator('canvas')).toHaveJSProperty('width', 0);
+  await expect(page.locator('.viewfinder canvas')).toHaveCount(0);
   await expect(card(page, '外观年龄估计')).toHaveAttribute('data-status', 'empty');
   expect(await page.evaluate(() => (window as unknown as { simulatedTrack: MediaStreamTrack }).simulatedTrack.readyState)).toBe('ended');
   expect(remote).toEqual([]);
@@ -200,4 +210,65 @@ test('pagehide stops tracks and resets preview', async ({ page }) => {
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await expect(page.locator('video')).toHaveJSProperty('srcObject', null);
   expect(await page.evaluate(() => (window as unknown as { simulatedTrack: MediaStreamTrack }).simulatedTrack.readyState)).toBe('ended');
+});
+
+async function localPhoto(page: Page, showFace: boolean) {
+  const encoded = await page.evaluate(async ({ portrait, showFace }) => {
+    const image = new Image();
+    image.src = portrait;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#a9ada9';
+    context.fillRect(0, 0, 640, 480);
+    if (showFace) context.drawImage(image, 131, 35, 185, 190, 138, 29, 364, 375);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, { portrait, showFace });
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(encoded, 'base64'),
+  });
+}
+
+test('local selection works without camera permission and rejects a photo without a face', async ({ page }) => {
+  await open(page, 'NotAllowedError');
+  await expect(page.getByRole('status')).toContainText('授权被拒绝');
+  await expect(page.getByRole('button', { name: '选择本地照片' })).toBeVisible();
+  await localPhoto(page, false);
+  await expect(page.getByRole('status')).toContainText('请换一张照片。未检测到人脸');
+  await localPhoto(page, true);
+  await expect(page.getByRole('img', { name: '选中的本地照片' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '分析结果' })).toBeFocused();
+  await expect(card(page, '脸型')).toHaveAttribute('data-status', 'success');
+  await expect(card(page, '外观年龄估计')).toHaveAttribute('data-status', 'success');
+  await expect(page.locator('video')).toHaveJSProperty('srcObject', null);
+  await page.getByRole('button', { name: '清除照片' }).click();
+  await expect(page.getByRole('img', { name: '选中的本地照片' })).toHaveCount(0);
+});
+
+test('mobile shutter is on the first screen and the countdown can be used from the keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await open(page);
+  const shutter = page.getByRole('button', { name: '拍照分析' });
+  await expect(shutter).toBeEnabled();
+  await expect(shutter).toBeInViewport({ ratio: 1 });
+  await page.getByRole('checkbox', { name: '3 秒倒计时' }).check();
+  await page.locator('body').evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('status')).toContainText('3 秒后拍照');
+  await expect(page.getByRole('img', { name: '刚拍摄的照片' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('video')).toHaveJSProperty('srcObject', null);
+});
+
+test('camera selection switches devices and stops the previous track', async ({ page }) => {
+  await open(page, 'devices');
+  const firstTrack = await page.evaluateHandle(() => (window as unknown as { simulatedTrack: MediaStreamTrack }).simulatedTrack);
+  const camera = page.getByRole('combobox', { name: '摄像头' });
+  await expect(camera).toHaveValue('front');
+  await camera.selectOption('back');
+  await expect(camera).toHaveValue('back');
+  expect(await firstTrack.evaluate(track => track.readyState)).toBe('ended');
+  await firstTrack.dispose();
 });

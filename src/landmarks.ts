@@ -5,7 +5,9 @@ export async function createLandmarker(signal: AbortSignal) {
   const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
   const response = await fetch(asset('models/face_landmarker.task'), { signal });
   if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
-    throw new Error('缺少关键点模型。请运行 npm run models，再重新开启摄像头。');
+    const error = new Error('缺少关键点模型。请运行 npm run models，再重新尝试。');
+    error.name = 'MissingLandmarkModel';
+    throw error;
   }
   const modelAssetBuffer = new Uint8Array(await response.arrayBuffer());
   const files = await FilesetResolver.forVisionTasks(asset('models/vision-wasm'));

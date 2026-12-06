@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useCamera } from './camera';
 import { useAnalysis } from './useAnalysis';
@@ -24,9 +24,10 @@ function Card({ kind, label, result, enabled = true, children }: {
   const status = enabled ? result?.status ?? 'empty' : 'disabled';
   const statuses = { disabled: '未启用', empty: '待拍摄', pending: '分析中', success: '已完成', error: '不可用', uncertain: '无法判断' };
   return <article className="card" data-status={status} aria-label={label}>
-    <header><span className="card-icon"><Icon kind={kind} /></span><span className="tag" aria-live="polite">{statuses[status]}</span></header>
-    <h3>{label}</h3>
-    <div aria-live="polite">
+    <header><span className="card-icon"><Icon kind={kind} /></span><h3>{label}</h3>
+      {status !== 'empty' && <span className="tag">{statuses[status]}</span>}
+    </header>
+    <div>
       {enabled && result && result.status !== 'pending' && <>
         <p className="finding">{result.title}</p>
         {result.details.map(detail => <p key={detail}>{detail}</p>)}
@@ -38,75 +39,166 @@ function Card({ kind, label, result, enabled = true, children }: {
 }
 
 function App() {
-  const [adult, setAdult] = useState(false);
+  const [age, setAge] = useState(true);
   const [filter, setFilter] = useState(false);
-  const photo = useRef<HTMLCanvasElement>(null);
+  const [delay, setDelay] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const resultTitle = useRef<HTMLHeadingElement>(null);
   const stopWork = useRef<() => void>(() => {});
   const stopAnalysis = useCallback(() => stopWork.current(), []);
   const camera = useCamera(stopAnalysis);
   const live = camera.state.phase === 'live';
   const opening = camera.state.phase === 'opening';
-  const analysis = useAnalysis(live, camera.video, photo, stopWork);
-  const { results, quality } = analysis;
+  const analysis = useAnalysis(live, camera.video, stopWork);
+  const { results, quality, fileStatus } = analysis;
   const virtual = live && camera.video.current?.srcObject instanceof MediaStream &&
     camera.video.current.srcObject.getVideoTracks().some(track => /virtual camera|obs virtual|snap camera|manycam|虚拟摄像头/i.test(track.label));
   const filtered = filter || virtual;
-  const message = results ? '已拍摄。重拍后可调整取景和拍摄选项。'
-    : quality.ready ? '可以拍照' : quality.message;
+  const message = results ? (results.age?.status === 'pending' ? '照片已分析，正在估计年龄…' : '分析结果已更新。')
+    : fileStatus?.message ?? camera.state.message ?? (opening ? '请在浏览器提示中允许使用摄像头。'
+      : live ? (quality.ready ? '可以拍照' : quality.message) : '');
+  const shot = useRef(() => {});
+  shot.current = () => { void analysis.takePhoto({ age, filtered }); };
+
+  const displayedPhoto = results?.photo;
+  useEffect(() => {
+    if (displayedPhoto) resultTitle.current?.focus();
+  }, [displayedPhoto]);
+
+  useEffect(() => {
+    if (!live) {
+      setCountdown(null);
+      return;
+    }
+    if (countdown === null) return;
+    const timer = setTimeout(() => {
+      if (countdown > 1) setCountdown(countdown - 1);
+      else {
+        setCountdown(null);
+        shot.current();
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [countdown, live]);
+
+  function shutter() {
+    if (!live || results || !quality.ready || countdown !== null) return;
+    if (delay) setCountdown(3);
+    else shot.current();
+  }
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === 'Escape' && (live || opening)) {
+        event.preventDefault();
+        camera.stop();
+      }
+      if (event.code === 'Space' && live && !results && quality.ready && countdown === null &&
+        !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, [contenteditable]'))) {
+        event.preventDefault();
+        shutter();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  });
 
   return <main className="shell">
     <header className="hero">
       <div className="mark"><Icon kind="camera" /></div>
-      <div><h1>面部外观分析</h1><p>用摄像头拍一张正脸照，查看脸型、皮肤外观与外观年龄估计。</p></div>
-      <div className="privacy"><Icon kind="lock" /> 本地处理</div>
+      <div><h1>面部外观分析</h1><p>拍摄或选择一张正脸照，查看脸型、皮肤外观与外观年龄估计。</p>
+        <p className="privacy"><Icon kind="lock" /> 照片与结果仅在此页面本地处理，不上传。</p>
+      </div>
     </header>
     <div className="workspace">
       <section className="capture-panel" aria-labelledby="camera-title">
-        <div className="panel-title"><h2 id="camera-title">{results ? '拍摄照片' : '摄像头预览'}</h2>
+        <div className="panel-title"><h2 id="camera-title">{results ? '照片预览' : '取景与选图'}</h2>
           <span className={live ? 'live' : 'offline'}>{live ? '摄像头开启' : opening ? '请求权限中' : '摄像头关闭'}</span>
         </div>
-        <div className="viewfinder">
+        <input ref={fileInput} type="file" hidden accept="image/jpeg,image/png,image/webp"
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (!file) return;
+            if (live || opening) camera.stop();
+            void analysis.analyzeFile(file, { age, filtered: filter });
+          }} />
+        <div className="viewfinder" data-preview={results?.source ?? (live ? 'camera' : 'empty')}>
           <video ref={camera.video} muted playsInline hidden={!live || !!results} />
-          <canvas ref={photo} aria-label="刚拍摄的照片" hidden={!results} width="0" height="0" />
-          {!live && <div className="placeholder">
-            <Icon kind="camera" />
-            {!opening && <button className="primary" aria-describedby="start-guide" onClick={() => void camera.start()}>开启摄像头</button>}
-            <p id="start-guide">{opening ? '请在浏览器提示中允许使用摄像头。' : '请正对镜头，让光从正前方照过来。'}</p>
-            {camera.state.message && <p className="camera-error" role="status">{camera.state.message}</p>}
+          {results && <div key={results.source} ref={host => { if (host) host.replaceChildren(results.photo); }} />}
+          {!live && !results && <div className="placeholder">
+            <Icon kind="shape" />
+            {!opening && !fileStatus?.busy && <div className="entry-actions">
+              <button className="primary" aria-describedby="start-guide" onClick={() => void camera.start()}>开启摄像头</button>
+              <button onClick={() => fileInput.current?.click()}>选择本地照片</button>
+            </div>}
+            {!opening && !fileStatus?.busy && <p id="start-guide">请使用光线均匀、五官清晰的单人正脸照。</p>}
           </div>}
           {live && !results && <div className={`guide ${quality.ready ? 'ready' : ''}`} aria-hidden="true" />}
-          {live && <div className="viewfinder-status"><p id="capture-message" role="status">{message}</p></div>}
+          {countdown !== null && live && <div className="countdown" aria-hidden="true">{countdown}</div>}
+          {results?.source === 'camera' && <div className="shutter-flash" aria-hidden="true" />}
+          <div className="viewfinder-status"><p id="capture-message" role="status">{countdown !== null && live ? `${countdown} 秒后拍照` : message}</p></div>
         </div>
-        {(live || opening) && <div className="actions">
-          {live && !results && <button className="primary" aria-describedby="capture-message" disabled={!quality.ready} onClick={() => analysis.takePhoto(adult, filtered)}>拍照分析</button>}
+        {(live || opening || results) && <div className="actions">
+          {live && !results && <button className="primary" aria-describedby="capture-message" disabled={!quality.ready || countdown !== null} onClick={shutter}>拍照分析</button>}
           {live && results && <button className="primary" onClick={analysis.clear}>重拍</button>}
-          {results && <button onClick={analysis.clear}>清除结果</button>}
-          {live && !quality.ready && !results && /模型|检测失败/.test(message) && !message.includes('正在') &&
+          {results?.source === 'file' && <><button className="primary" onClick={() => fileInput.current?.click()}>换一张照片</button>
+            <button onClick={stopAnalysis}>清除照片</button></>}
+          {live && !results && <button onClick={() => fileInput.current?.click()}>选择本地照片</button>}
+          {live && !quality.ready && !results && (quality.code === 'model-error' || quality.code === 'detection-error') &&
             <button onClick={analysis.reload}>重新加载检测</button>}
           {(live || opening) && <button onClick={camera.stop}>{opening ? '取消开启' : '关闭摄像头'}</button>}
         </div>}
+        {live && !results && <div className="capture-options">
+          <label><input type="checkbox" checked={delay} disabled={countdown !== null}
+            onChange={event => setDelay(event.target.checked)} /> 3 秒倒计时</label>
+          {camera.devices.length > 1 && <label>摄像头 <select value={camera.selected} onChange={event => void camera.start(event.target.value)}>
+            {!camera.devices.some(device => device.deviceId === camera.selected) && <option value={camera.selected}>当前摄像头</option>}
+            {camera.devices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>{device.label || `摄像头 ${index + 1}`}</option>)}
+          </select></label>}
+        </div>}
       </section>
       <section className="results" aria-labelledby="results-title">
-        <h2 id="results-title">分析结果</h2>
+        <h2 id="results-title" ref={resultTitle} tabIndex={-1}>分析结果</h2>
+        {!results && <p className="results-intro">拍一张正脸照或选择本地照片，分析完成后在这里查看结果。</p>}
         <Card kind="shape" label="脸型" result={results?.shape} />
         <Card kind="skin" label="皮肤外观" result={results?.skin}>
           <div className="card-option">
             <label><input type="checkbox" checked={filter} disabled={!!results} aria-describedby="filter-effect"
               onChange={event => setFilter(event.target.checked)} /> 当前画面使用了美颜或滤镜</label>
             <p id="filter-effect">勾选后将跳过皮肤外观和年龄估计。</p>
-            {filtered && !results && <p className="option-notice" aria-live="polite">检测条件受限。{skinFilterGuidance}</p>}
+            {filtered && !results && <p className="option-notice">检测条件受限。{skinFilterGuidance}</p>}
           </div>
         </Card>
-        <Card kind="age" label="外观年龄估计" result={results?.age} enabled={adult}>
+        <Card kind="age" label="外观年龄估计" result={results?.age} enabled={age}>
           <div className="card-option">
-            <label><input type="checkbox" checked={adult} disabled={!!results}
-              onChange={event => setAdult(event.target.checked)} /> 照片中的人在 18–75 岁范围内，启用年龄估计</label>
+            <label><input type="checkbox" checked={age} disabled={!!results}
+              onChange={event => setAge(event.target.checked)} /> 启用外观年龄估计（适用 18–75 岁）</label>
+            <p>照片中的人超出适用年龄范围时，请在分析前关闭。</p>
           </div>
         </Card>
+        <div className="review-notes">
+          <section><h3>拍摄贴士</h3><p>让镜头与眼睛同高，正对镜头，用均匀的正面光。露出额头和耳朵，关闭滤镜，尽量摘下遮挡五官的粗框眼镜。</p></section>
+          <section><h3>结果怎么读</h3><p>脸型是按比例得到的近似分类，皮肤卡描述照片中的可见特征，年龄只给宽年龄段。</p>
+            <p>结果仅供娱乐参考，不构成医学或美学评估。</p></section>
+        </div>
       </section>
     </div>
-    <footer><Icon kind="lock" /> 照片与结果仅留在当前页面，清除、关闭摄像头或离开页面后释放。</footer>
   </main>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+class AppBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="shell"><h1>页面暂时无法显示</h1>
+      <p>请重新加载页面，再试一次。</p>
+      <button className="primary" onClick={() => window.location.reload()}>重新加载页面</button>
+    </main>;
+  }
+}
+
+createRoot(document.getElementById('root')!).render(<AppBoundary><App /></AppBoundary>);

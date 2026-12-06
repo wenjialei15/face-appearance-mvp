@@ -18,6 +18,24 @@ export function useCamera(onStop: () => void) {
   const active = useRef<MediaStream | null>(null);
   const revision = useRef(0);
   const [state, setState] = useState<CameraState>({ phase: 'off' });
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selected, setSelected] = useState('');
+
+  useEffect(() => {
+    if (state.phase !== 'live' || !navigator.mediaDevices?.enumerateDevices) return;
+    let disposed = false;
+    const refresh = () => {
+      void navigator.mediaDevices.enumerateDevices().then(all => {
+        if (!disposed) setDevices(all.filter(device => device.kind === 'videoinput' && device.deviceId));
+      }).catch(() => {});
+    };
+    refresh();
+    navigator.mediaDevices.addEventListener('devicechange', refresh);
+    return () => {
+      disposed = true;
+      navigator.mediaDevices.removeEventListener('devicechange', refresh);
+    };
+  }, [state.phase]);
 
   const release = useCallback(() => {
     revision.current++;
@@ -43,7 +61,7 @@ export function useCamera(onStop: () => void) {
     };
   }, [release, stop]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (deviceId = '') => {
     release();
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       setState({ phase: 'error', message: '请用支持摄像头的浏览器，在 localhost 或 HTTPS 页面打开。' });
@@ -53,7 +71,10 @@ export function useCamera(onStop: () => void) {
     setState({ phase: 'opening' });
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false, video: {
+          ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'user' } }),
+          width: { ideal: 1280 }, height: { ideal: 720 },
+        },
       });
       if (request !== revision.current || !video.current) {
         stream.getTracks().forEach(track => track.stop());
@@ -69,7 +90,10 @@ export function useCamera(onStop: () => void) {
       }
       video.current.srcObject = stream;
       await video.current.play();
-      if (request === revision.current) setState({ phase: 'live' });
+      if (request === revision.current) {
+        setSelected(stream.getVideoTracks()[0]?.getSettings().deviceId ?? deviceId);
+        setState({ phase: 'live' });
+      }
     } catch (error) {
       if (request !== revision.current) return;
       release();
@@ -77,5 +101,5 @@ export function useCamera(onStop: () => void) {
     }
   }, [release]);
 
-  return { video, state, start, stop };
+  return { video, state, start, stop, devices, selected };
 }

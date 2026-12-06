@@ -2,12 +2,14 @@ export type Point = { x: number; y: number };
 export type Face = { points: Point[]; rotation?: number[] };
 export type Rect = { x: number; y: number; width: number; height: number };
 
-export function capture(video: HTMLVideoElement, canvas: HTMLCanvasElement, limit = 960) {
-  const scale = Math.min(1, limit / Math.max(video.videoWidth, video.videoHeight));
-  canvas.width = Math.round(video.videoWidth * scale);
-  canvas.height = Math.round(video.videoHeight * scale);
+export function capture(source: HTMLVideoElement | ImageBitmap, canvas: HTMLCanvasElement, limit = 960) {
+  const width = 'videoWidth' in source ? source.videoWidth : source.width;
+  const height = 'videoHeight' in source ? source.videoHeight : source.height;
+  const scale = Math.min(1, limit / Math.max(width, height));
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext('2d', { willReadFrequently: true })!;
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }
 
